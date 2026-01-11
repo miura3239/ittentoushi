@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>一点透視図法ガイド（縦線追加版）</title>
+    <style>
+        body { font-family: sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; background: #eee; overflow: hidden; }
+        .toolbar { background: #333; color: white; padding: 10px; display: flex; gap: 15px; align-items: center; font-size: 13px; z-index: 10; }
+        .canvas-area { flex: 1; position: relative; overflow: auto; background: #666; display: flex; justify-content: center; align-items: flex-start; padding: 20px; }
+        canvas { background: white; width: 1000px; height: 600px; cursor: default; }
+        .controls-group { border-right: 1px solid #555; padding-right: 15px; display: flex; align-items: center; gap: 8px; }
+        input[type="range"] { width: 70px; }
+        .label-v { color: #ffcc00; } /* 縦線用ラベル */
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="controls-group">
+        <b>1. 写真:</b>
+        <input type="file" id="fileInput" accept="image/*">
+    </div>
+    <div class="controls-group">
+        <b>2. 放射線:</b>
+        本数:<input type="range" id="density" min="4" max="100" value="30">
+    </div>
+    <div class="controls-group">
+        <b class="label-v">3. 縦線:</b>
+        本数:<input type="range" id="vLineDensity" min="0" max="50" value="10">
+    </div>
+    <div class="controls-group">
+        透明度:<input type="range" id="gridOpacity" min="0" max="100" value="50">
+    </div>
+    <div style="font-size: 11px; color: #ccc;">
+        [赤丸]消失点 / [青角]画像リサイズ / [画像内]移動
+    </div>
+</div>
+
+<div class="canvas-area">
+    <canvas id="canvas" width="1000" height="600"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const fileInput = document.getElementById('fileInput');
+    const densityInput = document.getElementById('density');
+    const vLineInput = document.getElementById('vLineDensity');
+    const opacityInput = document.getElementById('gridOpacity');
+
+    let img = { data: null, x: 100, y: 100, w: 0, h: 0 };
+    let vp = { x: 500, y: 300 };
+    let dragTarget = null;
+    let offset = { x: 0, y: 0 };
+
+    fileInput.onchange = (e) => {
+        const file = e.target.files[0];
+        if (file) setupImage(URL.createObjectURL(file));
+    };
+
+    window.addEventListener('paste', (e) => {
+        const item = Array.from(e.clipboardData.items).find(x => x.type.indexOf('image') !== -1);
+        if (item) setupImage(URL.createObjectURL(item.getAsFile()));
+    });
+
+    function setupImage(url) {
+        const newImg = new Image();
+        newImg.onload = () => {
+            img.data = newImg;
+            const ratio = Math.min(800 / newImg.width, 500 / newImg.height);
+            img.w = newImg.width * ratio;
+            img.h = newImg.height * ratio;
+            img.x = (canvas.width - img.w) / 2;
+            img.y = (canvas.height - img.h) / 2;
+            draw();
+        };
+        newImg.src = url;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (img.data) {
+            ctx.globalAlpha = 1.0;
+            ctx.drawImage(img.data, img.x, img.y, img.w, img.h);
+            ctx.fillStyle = "#0078d7";
+            ctx.fillRect(img.x + img.w - 15, img.y + img.h - 15, 15, 15);
+        }
+
+        const opacity = opacityInput.value / 100;
+        ctx.globalAlpha = opacity;
+        ctx.lineWidth = 1;
+
+        // --- 放射線 (青) ---
+        const density = parseInt(densityInput.value);
+        ctx.strokeStyle = "#0078d7";
+        for (let i = 0; i < density; i++) {
+            const angle = (i * 2 * Math.PI) / density;
+            ctx.beginPath();
+            ctx.moveTo(vp.x, vp.y);
+            ctx.lineTo(vp.x + Math.cos(angle) * 2000, vp.y + Math.sin(angle) * 2000);
+            ctx.stroke();
+        }
+
+        // --- 縦線 (オレンジ/黄) ---
+        const vDensity = parseInt(vLineInput.value);
+        if (vDensity > 0) {
+            ctx.strokeStyle = "#ff8800";
+            const spacing = canvas.width / vDensity;
+            for (let i = 0; i <= vDensity; i++) {
+                ctx.beginPath();
+                ctx.moveTo(i * spacing, 0);
+                ctx.lineTo(i * spacing, canvas.height);
+                ctx.stroke();
+            }
+        }
+
+        ctx.globalAlpha = 1.0;
+        ctx.fillStyle = "#ff4444";
+        ctx.beginPath(); ctx.arc(vp.x, vp.y, 8, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "white"; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    canvas.onmousedown = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        const mx = (e.clientX - rect.left) * scaleX;
+        const my = (e.clientY - rect.top) * scaleY;
+
+        if (Math.hypot(mx - vp.x, my - vp.y) < 15) {
+            dragTarget = 'vp';
+        } else if (img.data && mx > img.x + img.w - 20 && mx < img.x + img.w + 5 && 
+                 my > img.y + img.h - 20 && my < img.y + img.h + 5) {
+            dragTarget = 'imgResize';
+        } else if (img.data && mx > img.x && mx < img.x + img.w && my > img.y && my < img.y + img.h) {
+            dragTarget = 'imgMove';
+            offset.x = mx - img.x;
+            offset.y = my - img.y;
+        }
+    };
+
+    window.onmousemove = (e) => {
+        if (!dragTarget) return;
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        const mx = (e.clientX - rect.left) * scaleX;
+        const my = (e.clientY - rect.top) * scaleY;
+
+        if (dragTarget === 'vp') {
+            vp.x = mx; vp.y = my;
+        } else if (dragTarget === 'imgMove') {
+            img.x = mx - offset.x;
+            img.y = my - offset.y;
+        } else if (dragTarget === 'imgResize') {
+            img.w = Math.max(50, mx - img.x);
+            img.h = Math.max(50, my - img.y);
+        }
+        draw();
+    };
+
+    window.onmouseup = () => dragTarget = null;
+    [densityInput, vLineInput, opacityInput].forEach(el => el.oninput = draw);
+    draw();
+</script>
+
+</body>
+</html>
